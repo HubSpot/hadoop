@@ -4490,9 +4490,13 @@ public class BlockManager implements BlockStatsMXBean {
     final List<DatanodeStorageInfo> live = new ArrayList<>(nonExcess);
     final int[] copies = new int[candidates.size()];
     final long[] keepPreference = new long[candidates.size()];
+    final long staleInterval = datanodeManager.getStaleInterval();
     for (int c = 0; c < copies.length; c++) {
-      copies[c] = live.indexOf(candidates.get(c));
-      keepPreference[c] = candidates.get(c).getRemaining();
+      final DatanodeStorageInfo candidate = candidates.get(c);
+      copies[c] = live.indexOf(candidate);
+      keepPreference[c] =
+          candidate.getDatanodeDescriptor().isStale(staleInterval)
+              ? -1 : candidate.getRemaining();
     }
     final int[] reclaim = placementPolicy.chooseCopiesToReclaim(
         domainsOf(live), indicesOf(sblk, live), copies, keepPreference,

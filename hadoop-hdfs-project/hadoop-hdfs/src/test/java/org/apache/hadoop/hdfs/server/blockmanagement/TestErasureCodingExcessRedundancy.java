@@ -573,6 +573,57 @@ public class TestErasureCodingExcessRedundancy {
     assertEquals(9, after.size());
   }
 
+  private BlockInfoStriped recommissionAfterDataNodeStopped(
+      DatanodeDescriptor stopped, DatanodeDescriptor relief) {
+    List<Copy> copies = new ArrayList<>();
+    copies.addAll(place("/rack0", 0, 1, 2));
+    copies.addAll(place("/rack1", 3, 4, 5));
+    copies.addAll(place("/rack2", 6, 7, 8));
+    copies.add(new Copy(relief, 4));
+    BlockInfoStriped sblk = newGroup(RS_6_3, 6, copies);
+
+    stopped.startDecommission();
+    stopped.setDecommissioned();
+    DFSTestUtil.resetLastUpdatesWithOffset(stopped, -5 * 60 * 1000L);
+    assertTrue("NameNode should still count the stopped DataNode as alive",
+        stopped.isAlive());
+
+    stopped.stopDecommission();
+    bm.processExtraRedundancyBlocksOnInService(stopped);
+    return sblk;
+  }
+
+  @Test
+  public void testRecommissionDropsStoppedCopyWithMoreFreeSpace() {
+    DatanodeDescriptor stopped = inService.get("/rack1").get(4);
+    DatanodeDescriptor relief = inService.get("/rack1").get(12);
+    setRemaining(stopped, CAPACITY / 10);
+    setRemaining(relief, CAPACITY / 100);
+
+    BlockInfoStriped sblk = recommissionAfterDataNodeStopped(stopped, relief);
+
+    assertFalse("the copy on the heartbeating DataNode was invalidated, "
+            + "leaving index 4 only on a DataNode silent for 5 minutes",
+        bm.isExcess(relief, sblk));
+    assertTrue("the copy on the DataNode silent for 5 minutes was kept",
+        bm.isExcess(stopped, sblk));
+  }
+
+  @Test
+  public void testRecommissionDropsStoppedCopyWithLessFreeSpace() {
+    DatanodeDescriptor stopped = inService.get("/rack1").get(4);
+    DatanodeDescriptor relief = inService.get("/rack1").get(12);
+    setRemaining(stopped, CAPACITY / 100);
+    setRemaining(relief, CAPACITY / 10);
+
+    BlockInfoStriped sblk = recommissionAfterDataNodeStopped(stopped, relief);
+
+    assertFalse("the copy on the heartbeating DataNode was invalidated",
+        bm.isExcess(relief, sblk));
+    assertTrue("the copy on the DataNode silent for 5 minutes was kept",
+        bm.isExcess(stopped, sblk));
+  }
+
   /**
    * Index 5 has a copy in every rack. Removing any one is safe; removing two
    * is safe only if the copy kept is in /rack1, the one rack with room for
