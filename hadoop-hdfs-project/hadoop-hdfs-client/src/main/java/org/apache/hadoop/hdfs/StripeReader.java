@@ -260,7 +260,8 @@ abstract class StripeReader {
 
   private int readToBuffer(BlockReader blockReader,
       DatanodeInfo currentNode, ByteBufferStrategy strategy,
-      LocatedBlock currentBlock, int chunkIndex, AtomicInteger hubSpotMode)
+      LocatedBlock currentBlock, int chunkIndex, AtomicInteger hubSpotMode,
+      long offsetInBlock)
       throws IOException {
     final int targetLength = strategy.getTargetLength();
     int curAttempts = 0;
@@ -296,7 +297,7 @@ abstract class StripeReader {
             readerInfos[chunkIndex].reader.close();
           }
           if (dfsStripedInputStream.createBlockReader(currentBlock,
-                                                      alignedStripe.getOffsetInBlock(), targetBlocks,
+                                                      offsetInBlock, targetBlocks,
                                                       readerInfos, chunkIndex, readTo)) {
             blockReader = readerInfos[chunkIndex].reader;
             if (blockReader.isShortCircuit()
@@ -340,13 +341,17 @@ abstract class StripeReader {
       }
 
       int ret = 0;
+      BlockReader current = reader;
+      long offsetInBlock = targetReaderOffset;
       for (ByteBufferStrategy strategy : strategies) {
-        int bytesReead = readToBuffer(reader, datanode, strategy, currentBlock,
-            chunkIndex, hubSpotMode);
+        int bytesReead = readToBuffer(current, datanode, strategy, currentBlock,
+            chunkIndex, hubSpotMode, offsetInBlock);
         ret += bytesReead;
+        offsetInBlock += bytesReead;
+        current = readerInfos[chunkIndex].reader;
       }
-      return new BlockReadStats(ret, reader.isShortCircuit(),
-          reader.getNetworkDistance());
+      return new BlockReadStats(ret, current.isShortCircuit(),
+          current.getNetworkDistance());
     };
   }
 
@@ -579,6 +584,9 @@ abstract class StripeReader {
           returnedChunk.state = StripingChunk.MISSING;
           // close the corresponding reader
           dfsStripedInputStream.closeReader(readerInfos[r.index]);
+          if (decodeInputs != null && decodeInputs[r.index] != null) {
+            decodeInputs[r.index].getBuffer().clear();
+          }
 
           final int missing = alignedStripe.missingChunksNum;
           alignedStripe.missingChunksNum++;
