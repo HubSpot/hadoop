@@ -23,6 +23,8 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -419,13 +421,34 @@ public class TestHubSpotStripedReadHedge {
         f.hedge.hasOutstandingHedges(f.futures, f.stripe));
   }
 
-  /** A stripe that never hedged leaves its futures as upstream would. */
+  /** A stripe that never hedged still claims reads that have not started. */
   @Test
-  public void testStopOutstandingReadsIsANoOpWithoutAHedge() {
+  public void testStopOutstandingReadsClaimsUnstartedReadsWithoutAHedge() {
     Fixture f = new Fixture(hedge(THRESHOLD), 2, 6);
-    assertTrue(f.stop().isEmpty());
-    assertFalse(f.byIndex.get(2).cancelled);
-    assertFalse(f.byIndex.get(6).cancelled);
+    assertEquals(Arrays.asList(2, 6), sorted(f.stop()));
+    assertTrue(f.byIndex.get(2).cancelled);
+    assertTrue(f.byIndex.get(6).cancelled);
+    assertFalse(f.byIndex.get(2).interruptRequested);
+  }
+
+  /**
+   * A stripe that throws MissingBlocksException without having hedged can
+   * still have a remote read running. Its codingBuffer goes back to the pool
+   * as soon as the stripe returns, so the read must be stopped and waited for.
+   */
+  @Test(timeout = 10000)
+  public void testStopOutstandingReadsWaitsForARemoteReadWithoutAHedge() {
+    Fixture f = new Fixture(hedge(THRESHOLD), 2, 6);
+    f.readTaskStarts(2);
+    f.readTaskExitsAfter(2, 300);
+    f.readTaskStarts(6);
+    f.readTaskExitsAfter(6, 0);
+
+    long start = Time.monotonicNow();
+    assertEquals(Arrays.asList(2, 6), sorted(f.stop()));
+    assertTrue("must not return while the read may still be running",
+        Time.monotonicNow() - start >= 250);
+    assertTrue(f.byIndex.get(2).interruptRequested);
   }
 
   /**
@@ -656,14 +679,14 @@ public class TestHubSpotStripedReadHedge {
     f.readTaskStarts(2);
 
     long start = Time.monotonicNow();
-    assertEquals(Collections.singletonList(2), f.stop());
+    assertEquals(Arrays.asList(2, 6), sorted(f.stop()));
     assertTrue("must not wait for the creation to finish",
         Time.monotonicNow() - start < 50);
     assertTrue(f.byIndex.get(2).cancelled);
     assertFalse(f.byIndex.get(2).interruptRequested);
     assertFalse("the task must not install its reader once abandoned",
         HubSpotStripedReadHedge.finishCreating(mode, false));
-    assertFalse("reads with a reader of their own are left as upstream would",
+    assertTrue("a read that never started is claimed so it never runs",
         f.byIndex.get(6).cancelled);
   }
 
@@ -1100,5 +1123,11 @@ public class TestHubSpotStripedReadHedge {
     assertFalse("a third distinct node must still trip the breaker",
         t.mayHedge("dn-c"));
     assertTrue("and the circuit must stay open", t.isCircuitOpen());
+  }
+
+  private static List<Integer> sorted(List<Integer> indices) {
+    List<Integer> copy = new ArrayList<>(indices);
+    Collections.sort(copy);
+    return copy;
   }
 }
