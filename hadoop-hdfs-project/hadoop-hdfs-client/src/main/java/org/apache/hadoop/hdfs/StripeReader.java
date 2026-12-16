@@ -262,9 +262,9 @@ abstract class StripeReader {
       long offsetInBlock)
       throws IOException {
     final int targetLength = strategy.getTargetLength();
-    int length = 0;
     int curAttempts = 0;
     while (true) {
+      int length = 0;
       try {
         while (length < targetLength) {
           int ret = strategy.readFromBlock(blockReader);
