@@ -17,10 +17,13 @@
  */
 package org.apache.hadoop.hdfs.server.balancer;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.spy;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -28,10 +31,13 @@ import java.util.List;
 
 import org.apache.hadoop.hdfs.DFSTestUtil;
 import org.apache.hadoop.hdfs.HdfsConfiguration;
+import org.apache.hadoop.hdfs.StripedFileTestUtil;
 import org.apache.hadoop.fs.StorageType;
 import org.apache.hadoop.hdfs.protocol.Block;
+import org.apache.hadoop.hdfs.protocol.ErasureCodingPolicy;
 import org.apache.hadoop.hdfs.server.balancer.Dispatcher.DBlockStriped;
 import org.apache.hadoop.hdfs.server.balancer.Dispatcher.DDatanode.StorageGroup;
+import org.apache.hadoop.hdfs.server.blockmanagement.BlockInfoStriped;
 import org.apache.hadoop.hdfs.server.blockmanagement.DatanodeDescriptor;
 import org.apache.hadoop.test.Whitebox;
 import org.junit.jupiter.api.BeforeEach;
@@ -92,19 +98,19 @@ public class TestErasureCodingMoveChecker {
     }
   }
 
-  private Boolean isMovable(DatanodeDescriptor source,
+  private boolean isMovable(DatanodeDescriptor source,
       DatanodeDescriptor target) {
     return isMovable(source, target, TOTAL, PARITY);
   }
 
-  private Boolean isMovable(DatanodeDescriptor source,
+  private boolean isMovable(DatanodeDescriptor source,
       DatanodeDescriptor target, int total, int parity) {
     int position = nodes.indexOf(source);
     return isMovable(source, target, total, parity,
         position < 0 ? (byte) 0 : indices.get(position));
   }
 
-  private Boolean isMovable(DatanodeDescriptor source,
+  private boolean isMovable(DatanodeDescriptor source,
       DatanodeDescriptor target, int total, int parity, byte sourceIndex) {
     final String[] uuids = new String[nodes.size()];
     final byte[] idx = new byte[indices.size()];
@@ -359,6 +365,40 @@ public class TestErasureCodingMoveChecker {
   }
 
   @Test
+  public void testPlacementSnapshotDoesNotAliasSchedulingArrays() {
+    String[] uuids = {"dn0", "dn1"};
+    byte[] idx = {0, 1};
+    DBlockStriped block = new DBlockStriped(
+        new Block(Long.MIN_VALUE + 16, 1024, 1), idx, (short) 6, 1024);
+    block.setPlacement(uuids, idx, (short) PARITY);
+
+    uuids[0] = "changed";
+    idx[0] = 8;
+    block.adjustIndices(Collections.singletonList(0));
+
+    assertArrayEquals(new String[]{"dn0", "dn1"}, block.getPlacementDatanodeUuids());
+    assertArrayEquals(new byte[]{0, 1}, block.getPlacementIndices());
+    assertArrayEquals(new byte[]{1}, block.getIndices());
+  }
+
+  @Test
+  public void testRealTotalBlockCountMatchesNameNodeAtCellBoundaries() {
+    ErasureCodingPolicy policy = StripedFileTestUtil.getDefaultECPolicy();
+    int cell = policy.getCellSize();
+    long stripe = (long) cell * policy.getNumDataUnits();
+    long[] lengths = {0, 1, cell - 1L, cell, cell + 1L,
+        stripe - 1, stripe, stripe + 1, 2 * stripe, Long.MAX_VALUE};
+    for (long length : lengths) {
+      Block group = new Block(Long.MIN_VALUE + 16, length, 1);
+      DBlockStriped block = new DBlockStriped(group, new byte[0],
+          (short) policy.getNumDataUnits(), cell);
+      block.setPlacement(new String[0], new byte[0], (short) policy.getNumParityUnits());
+      assertEquals(new BlockInfoStriped(group, policy).getRealTotalBlockNum(),
+          block.getRealTotalBlockNum(), "Group length " + length);
+    }
+  }
+
+  @Test
   public void testDispatcherFallsBackWhenNameNodeOmitsParityCount() {
     on("/a", 0, 1, 2);
     on("/b", 3, 4, 5);
@@ -372,8 +412,16 @@ public class TestErasureCodingMoveChecker {
       Whitebox.setInternalState(dispatcher, "ecMoveChecker", checker);
       byte[] idx = new byte[nodes.size()];
       String[] uuids = new String[nodes.size()];
-      DBlockStriped block = new DBlockStriped(
-          new Block(Long.MIN_VALUE + 16, 6 * 1024, 1), idx, (short) 6, 1024);
+      DBlockStriped block = spy(new DBlockStriped(
+          new Block(Long.MIN_VALUE + 16, 6 * 1024, 1), idx, (short) 6, 1024));
+      doAnswer(call -> {
+        assertTrue(Thread.holdsLock(block), "Read group width under the block lock");
+        return call.callRealMethod();
+      }).when(block).getRealTotalBlockNum();
+      doAnswer(call -> {
+        assertTrue(Thread.holdsLock(block), "Read parity count under the block lock");
+        return call.callRealMethod();
+      }).when(block).getParityBlockNum();
       StorageGroup source = null;
       for (int i = 0; i < nodes.size(); i++) {
         idx[i] = indices.get(i);

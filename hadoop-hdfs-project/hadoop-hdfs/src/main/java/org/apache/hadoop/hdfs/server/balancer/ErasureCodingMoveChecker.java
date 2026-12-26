@@ -94,7 +94,7 @@ class ErasureCodingMoveChecker {
    * @param sourceIndex the internal-block index selected for the move
    * @return whether the source is known and the move is allowed
    */
-  Boolean isMovable(String[] datanodeUuids, byte[] indices,
+  boolean isMovable(String[] datanodeUuids, byte[] indices,
       int totalInternalBlocks, int parityBlockNum, DatanodeInfo source,
       DatanodeInfo target, byte sourceIndex) {
     int sourcePos = -1;

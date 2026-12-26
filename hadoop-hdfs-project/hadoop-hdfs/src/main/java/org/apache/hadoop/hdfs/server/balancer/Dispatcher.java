@@ -564,8 +564,8 @@ public class Dispatcher {
         byte[] blockIndices, short parityNum) {
       Preconditions.checkArgument(
           datanodeUuids.length == blockIndices.length);
-      this.placementDatanodeUuids = datanodeUuids;
-      this.placementIndices = blockIndices;
+      this.placementDatanodeUuids = datanodeUuids.clone();
+      this.placementIndices = blockIndices.clone();
       this.parityBlockNum = parityNum;
     }
 
@@ -592,8 +592,8 @@ public class Dispatcher {
      */
     int getRealTotalBlockNum() {
       final long numBytes = getNumBytes();
-      final int realData = numBytes <= 0 ? dataBlockNum
-          : (int) Math.min(dataBlockNum, (numBytes - 1) / cellSize + 1);
+      final int realData = (int) Math.min(dataBlockNum,
+          (numBytes - 1) / cellSize + 1);
       return realData + parityBlockNum;
     }
 
@@ -1534,12 +1534,16 @@ public class Dispatcher {
     final String[] datanodeUuids;
     final byte[] indices;
     final byte sourceIndex;
+    final int totalInternalBlocks;
+    final short parityBlockNum;
     synchronized (block) {
       if (checker == null || !block.hasPlacement()) {
         return null;
       }
       datanodeUuids = block.getPlacementDatanodeUuids();
       indices = block.getPlacementIndices();
+      totalInternalBlocks = block.getRealTotalBlockNum();
+      parityBlockNum = block.getParityBlockNum();
       final DBlock internalBlock = block.getInternalBlock(source);
       if (internalBlock == null) {
         return false;
@@ -1547,10 +1551,10 @@ public class Dispatcher {
       sourceIndex = (byte) (internalBlock.getBlock().getBlockId()
           - block.getBlock().getBlockId());
     }
-    final Boolean movable = checker.isMovable(datanodeUuids, indices,
-        block.getRealTotalBlockNum(), block.getParityBlockNum(),
+    final boolean movable = checker.isMovable(datanodeUuids, indices,
+        totalInternalBlocks, parityBlockNum,
         source.getDatanodeInfo(), target.getDatanodeInfo(), sourceIndex);
-    if (Boolean.FALSE.equals(movable)) {
+    if (!movable) {
       LOG.debug("Not moving the internal block of {} on {} to {}: the group's"
           + " erasure-coded placement would be less safe",
           block, source,
