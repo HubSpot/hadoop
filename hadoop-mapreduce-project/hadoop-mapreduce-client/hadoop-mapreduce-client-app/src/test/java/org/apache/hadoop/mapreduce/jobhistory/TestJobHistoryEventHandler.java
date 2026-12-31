@@ -395,6 +395,10 @@ public class TestJobHistoryEventHandler {
     conf.set(sensitivePropertyName, sensitivePropertyValue);
     conf.set(MRJobConfig.MR_JOB_REDACTED_PROPERTIES,
         sensitivePropertyName);
+    String patternMatchedPropertyName =
+        "fs.s3a.bucket.fake-bucket.secret.key";
+    String patternMatchedPropertyValue = "fake-s3a-secret";
+    conf.set(patternMatchedPropertyName, patternMatchedPropertyValue);
     conf.set(CommonConfigurationKeysPublic.FS_DEFAULT_NAME_KEY,
         dfsCluster.getURI().toString());
     final TestParams params = new TestParams();
@@ -418,6 +422,9 @@ public class TestJobHistoryEventHandler {
       assertThat(conf.get(sensitivePropertyName))
           .isEqualTo(sensitivePropertyValue)
           .withFailMessage(sensitivePropertyName + " is modified.");
+      assertThat(conf.get(patternMatchedPropertyName))
+          .isEqualTo(patternMatchedPropertyValue)
+          .withFailMessage(patternMatchedPropertyName + " is modified.");
 
       // load the job_conf.xml in JHS directory and verify property redaction.
       Path jhsJobConfFile = getJobConfInIntermediateDoneDir(conf, params.jobId);
@@ -431,6 +438,10 @@ public class TestJobHistoryEventHandler {
             sensitivePropertyName + " is not redacted in HDFS.",
             MRJobConfUtil.REDACTION_REPLACEMENT_VAL,
             jhsJobConf.get(sensitivePropertyName));
+        Assert.assertEquals(
+            patternMatchedPropertyName + " is not redacted in HDFS.",
+            MRJobConfUtil.REDACTION_REPLACEMENT_VAL,
+            jhsJobConf.get(patternMatchedPropertyName));
       }
     } finally {
       jheh.stop();
