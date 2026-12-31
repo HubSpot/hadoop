@@ -857,42 +857,32 @@ class HubSpotStripedReadHedge {
   }
 
   /**
-   * Called on every exit from a stripe read that hedged, successful or not.
-   * Upstream never has a read in flight when a stripe completes, because it
-   * only issues the reads it needs; a hedge issues extra ones, and whichever
-   * lose can still be running. Each is cancelled and waited for, so none can
+   * Called on every exit from a stripe read, successful or not. A hedge issues
+   * extra reads, and whichever lose can still be running. A stripe that never
+   * hedged can also have a read running when it throws because more chunks are
+   * missing than parity covers, and its codingBuffer goes back to the shared
+   * pool once it returns. Each read is cancelled and waited for, so none can
    * write into a buffer or advance a reader after the stripe returns. Remote
    * reads are interrupted so they stop promptly; short-circuit reads are not
    * (see the class javadoc) and are simply waited for.
    *
    * <p>The wait has no upper bound and does not give way to an interrupt of
-   * the calling thread: a caller interrupted during a stripe that hedged (for
+   * the calling thread: a caller interrupted during a stripe read (for
    * example a RegionServer shutting down) returns once its losers have stopped,
    * not immediately. Returning earlier would leave a read writing into a
    * buffer that goes back to the pool. Remote losers are interrupted, so this
    * is normally brief; a short-circuit loser is bounded only by its local read.
    *
    * <p>A read still creating its block reader is abandoned and not waited for,
-   * whether or not the stripe hedged, so it can never install a reader or write
-   * a buffer after the stripe returns.
+   * so it can never install a reader or write a buffer after the stripe
+   * returns.
    *
    * @return the indices whose reads were outstanding, all now stopped, whose
-   *         readers the caller must discard. Only abandoned reader creations if
-   *         this stripe never hedged.
+   *         readers the caller must discard.
    */
   List<Integer> stopOutstandingReads(
       Map<Future<BlockReadStats>, Integer> futures) {
     final List<Integer> stopped = new ArrayList<>();
-    if (hedged.isEmpty()) {
-      for (Map.Entry<Future<BlockReadStats>, Integer> entry
-          : futures.entrySet()) {
-        if (abandonIfCreating(entry.getValue())) {
-          entry.getKey().cancel(false);
-          stopped.add(entry.getValue());
-        }
-      }
-      return stopped;
-    }
     for (Map.Entry<Future<BlockReadStats>, Integer> entry
         : futures.entrySet()) {
       final int index = entry.getValue();
